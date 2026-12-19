@@ -2397,6 +2397,30 @@ function _aggMensalTudo(){
     return MESES[o.m]+"/"+o.y+" — receitas R$"+(totRec[o.k]||0).toFixed(2)+", despesas R$"+despTot.toFixed(2)+(catStr?" ("+catStr+")":"");
   }).join("\n");
 }
+function _contextoOrcamento(){
+  const agora=new Date(),y0=agora.getFullYear(),m0=agora.getMonth();
+  const gasto={};
+  lancamentos.forEach(l=>{
+    if(l.tipo!=="despesa"||!l.data)return;
+    const p=String(l.data).split("-"),d=(y0-(+p[0]))*12+(m0-((+p[1])-1));
+    if(d<0||d>6)return;
+    ((gasto[l.cat]=gasto[l.cat]||[0,0,0,0,0,0,0])[d])+=l.valor;
+  });
+  const mediana=a=>{const s=[...a].sort((x,y)=>x-y),h=s.length>>1;return s.length%2?s[h]:(s[h-1]+s[h])/2;};
+  const linhas=CATS.map(c=>{
+    const g=gasto[c.label]||[0,0,0,0,0,0,0],ant=g.slice(1),orc=Number(orcamentos[c.label])||0;
+    const media=ant.reduce((a,b)=>a+b,0)/6;
+    return "- "+c.label+": orcamento R$"+(orc?orc.toFixed(2):" nao definido")+" | gasto no mes atual R$"+g[0].toFixed(2)
+      +" | media 6 meses anteriores R$"+media.toFixed(2)+" | mediana R$"+mediana(ant).toFixed(2)
+      +(orc?" | meses acima do orcamento: "+ant.filter(v=>v>orc).length+" de 6":"");
+  }).join("\n");
+  const totOrc=CATS.reduce((s,c)=>s+(Number(orcamentos[c.label])||0),0);
+  const mf=(metas||[]).map(m=>m.nome+" (guardado R$"+Number(m.atual).toFixed(2)+" de R$"+Number(m.alvo).toFixed(2)+")").join("; ");
+  return "Hoje e "+agora.toLocaleDateString("pt-BR")+" (o mes atual ainda esta em andamento).\n"
+    +"Renda base mensal: "+(RENDA?"R$"+RENDA.toFixed(2):"nao definida")+". Orcamento mensal total: R$"+totOrc.toFixed(2)+".\n"
+    +"Orcamento e gasto por categoria (meses anteriores = os 6 meses completos antes do atual):\n"+linhas
+    +(mf?"\nMetas financeiras: "+mf:"");
+}
 function buildPerguntaPrompt(pergunta){
   const encontrados=_filtrarLancamentosPorPergunta(pergunta);
   const totalDesp=encontrados.filter(l=>l.tipo==="despesa").reduce((a,b)=>a+b.valor,0);
@@ -2404,8 +2428,9 @@ function buildPerguntaPrompt(pergunta){
   const amostra=encontrados.slice(0,25).map(l=>"- "+l.data.split("-").reverse().join("/")+" · "+l.desc+" · "+(l.tipo==="despesa"?"-":"+")+"R$"+l.valor.toFixed(2)+(l.cat?" ("+l.cat+")":"")).join("\n");
   const agg=_aggMensalTudo();
   return "Voce e um assistente financeiro pessoal respondendo em portugues do Brasil, direto e especifico.\n"
-    +"Responda a pergunta do usuario usando SOMENTE os dados abaixo. Se os dados nao permitirem responder com certeza, diga isso claramente em vez de inventar. Resposta curta (2 a 4 frases corridas), sem markdown, sem listas.\n\n"
+    +"Responda a pergunta do usuario usando SOMENTE os dados abaixo. Se os dados nao permitirem responder com certeza, diga isso claramente em vez de inventar. Seja direto: para perguntas simples, 2 a 4 frases; para analises (ex.: varias categorias, sugestao de ajuste de orcamento), use uma linha por categoria com os numeros. Sem markdown (nada de asteriscos ou #).\n\n"
     +"PERGUNTA: "+pergunta+"\n\n"
+    +_contextoOrcamento()+"\n\n"
     +"Resumo mensal (todos os meses com dados):\n"+(agg||"(nenhum dado)")+"\n\n"
     +"Lancamentos relacionados a pergunta encontrados: "+encontrados.length+" (total despesas: R$"+totalDesp.toFixed(2)+", total receitas: R$"+totalRec.toFixed(2)+")\n"
     +(amostra?"Amostra desses lancamentos (mais recentes primeiro, ate 25):\n"+amostra:"Nenhum lancamento especifico bateu com os termos da pergunta — considere so o resumo mensal acima.");
