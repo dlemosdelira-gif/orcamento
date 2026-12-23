@@ -426,8 +426,9 @@ select.lote-inp{-webkit-appearance:none;appearance:none}
   </div>
   <div id="home-cal-area">
     <div class="bal-card">
-      <div class="bal-lbl">Saldo do periodo</div>
+      <div class="bal-lbl" id="h-saldo-lbl">Saldo do periodo</div>
       <div class="bal-val" id="h-saldo">R$ 0,00</div>
+      <div id="h-saldo-sub" style="font-size:11px;color:#a5b4fc;margin-top:2px"></div>
       <div class="bal-row" id="home-bal-row"></div>
       <div class="bal-tip"></div>
     </div>
@@ -1589,12 +1590,26 @@ function _swipeWrap(id,inner,on){
   '</div>';
 }
 
+// INVESTIMENTOS: lancados como despesa, mas sao dinheiro guardado, nao consumo
+const CAT_INV="Investimentos";
+function _ehInv(l){return l.tipo==="despesa"&&l.cat===CAT_INV;}
+function _consumo(l){return l.tipo==="despesa"&&l.cat!==CAT_INV;}
+function _soma(lm,f){return lm.filter(f).reduce((a,b)=>a+b.valor,0);}
+function _orcConsumo(){return Object.keys(orcamentos).reduce((s,k)=>s+(k===CAT_INV?0:(Number(orcamentos[k])||0)),0);}
+
 // ALERTS
 function buildAlerts(lm){
-  const g={};lm.filter(l=>l.tipo==="despesa").forEach(l=>{g[l.cat]=(g[l.cat]||0)+l.valor;});
-  return CATS.flatMap(c=>{const orc=orcamentos[c.label],gasto=g[c.label]||0;if(!orc||gasto===0)return[];const pct=gasto/orc*100;if(pct>=100)return[{cat:c,gasto,orc,pct,level:"over"}];if(pct>=80)return[{cat:c,gasto,orc,pct,level:"warn"}];return[];});
+  const g={};lm.filter(_consumo).forEach(l=>{g[l.cat]=(g[l.cat]||0)+l.valor;});
+  const out=CATS.flatMap(c=>{if(c.label===CAT_INV)return[];const orc=orcamentos[c.label],gasto=g[c.label]||0;if(!orc||gasto===0)return[];const pct=gasto/orc*100;if(pct>=100)return[{cat:c,gasto,orc,pct,level:"over"}];if(pct>=80)return[{cat:c,gasto,orc,pct,level:"warn"}];return[];});
+  const metaInv=Number(orcamentos[CAT_INV])||0;
+  if(metaInv){const inv=_soma(lm,_ehInv);out.push({cat:ci(CAT_INV),gasto:inv,orc:metaInv,pct:inv/metaInv*100,level:inv>=metaInv?"inv-ok":"inv-falta"});}
+  return out;
 }
-function renderAlerts(lm,id){document.getElementById(id).innerHTML=buildAlerts(lm).map(a=>`<div class="alert-item ${a.level}"><span class="alert-ico">${a.level==="over"?"🚨":"⚠️"}</span><div class="alert-txt"><strong>${a.cat.emoji} ${a.cat.label}</strong><br>${a.level==="over"?"Estourou em <strong>"+fmt(a.gasto-a.orc)+"</strong> — "+Math.round(a.pct)+"%":"<strong>"+Math.round(a.pct)+"% utilizado</strong> — faltam "+fmt(a.orc-a.gasto)}</div></div>`).join("");}
+function renderAlerts(lm,id){document.getElementById(id).innerHTML=buildAlerts(lm).map(a=>{
+  if(a.level==="inv-ok")return`<div class="alert-item" style="background:#34d39912;border-color:#34d39940"><span class="alert-ico">🎉</span><div class="alert-txt"><strong>${a.cat.emoji} Meta de investimento atingida</strong><br>Investido <strong>${fmtH(a.gasto)}</strong> de ${fmtH(a.orc)}</div></div>`;
+  if(a.level==="inv-falta")return`<div class="alert-item" style="background:#60a5fa10;border-color:#60a5fa33"><span class="alert-ico">💡</span><div class="alert-txt"><strong>${a.cat.emoji} Meta de investimento</strong><br>Faltam <strong>${fmtH(a.orc-a.gasto)}</strong> para a meta de ${fmtH(a.orc)}</div></div>`;
+  return`<div class="alert-item ${a.level}"><span class="alert-ico">${a.level==="over"?"🚨":"⚠️"}</span><div class="alert-txt"><strong>${a.cat.emoji} ${a.cat.label}</strong><br>${a.level==="over"?"Estourou em <strong>"+fmt(a.gasto-a.orc)+"</strong> — "+Math.round(a.pct)+"%":"<strong>"+Math.round(a.pct)+"% utilizado</strong> — faltam "+fmt(a.orc-a.gasto)}</div></div>`;
+}).join("");}
 
 // CARTAO
 function renderCCCard(){
@@ -1791,7 +1806,7 @@ function _periodoDiario(){
 function _diasEntre(a,b){return Math.round((b-a)/86400000)+1;}
 function computeGastoDia(){
   const per=_periodoDiario();
-  const totalOrc=Object.values(orcamentos).reduce((a,b)=>a+b,0);
+  const totalOrc=_orcConsumo();
   if(!per||!(totalOrc>0))return null;
   const hojeZero=new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate());
   const elapsedEnd=hojeZero<per.start?null:(hojeZero<per.end?hojeZero:per.end);
@@ -1800,7 +1815,7 @@ function computeGastoDia(){
   const iniT=per.start.getTime(),fimT=elapsedEnd.getTime();
   const porDia={};
   lancamentos.forEach(l=>{
-    if(l.tipo!=="despesa"||!l.data)return;
+    if(!_consumo(l)||!l.data)return;
     const t=new Date(l.data+"T00:00:00").getTime();
     if(t<iniT||t>fimT)return;
     porDia[t]=(porDia[t]||0)+l.valor;
@@ -1814,9 +1829,10 @@ function computeGastoDia(){
   const cls=pct>=100?"r":pct>=80?"y":"g";
   return{mediana,media,dias,pct:Math.round(pct),cls};
 }
-function _balRowHTML(rec,desp,gd){
+function _balRowHTML(rec,desp,gd,inv){
   let html='<div class="bal-mini"><div class="bal-mini-lbl">Receitas</div><div class="bal-mini-val g">'+fmtSH(rec)+'</div></div>'
-    +'<div class="bal-mini"><div class="bal-mini-lbl">Despesas</div><div class="bal-mini-val r">'+fmtSH(desp)+'</div></div>';
+    +'<div class="bal-mini"><div class="bal-mini-lbl">'+(inv?"Gastos":"Despesas")+'</div><div class="bal-mini-val r">'+fmtSH(desp)+'</div></div>';
+  if(inv)html+='<div class="bal-mini"><div class="bal-mini-lbl">Investido</div><div class="bal-mini-val" style="color:#60a5fa">'+fmtSH(inv)+'</div></div>';
   if(gd)html+='<div class="bal-mini" style="cursor:pointer" onclick="toggleGastoDiaTip(this,'+gd.mediana+','+gd.media+','+gd.dias+','+gd.pct+')"><div class="bal-mini-lbl">Gasto/dia &#9432;</div><div class="bal-mini-val '+gd.cls+'">'+fmtSH(gd.mediana)+'</div></div>';
   return html;
 }
@@ -1927,16 +1943,18 @@ function _reservaContexto(saldoPeriodo){
   return "Reserva liquida disponivel (ativos circulantes no Patrimonio): R$"+reserva.toFixed(2)+". Nesse ritmo de deficit, cobre aproximadamente "+meses.toFixed(1)+" meses antes de zerar.\n";
 }
 const _INSTRUCAO_ACAO="Estruture a resposta em texto simples (sem markdown, sem #, sem **) assim: primeiro um paragrafo curto de diagnostico (3-5 frases, direto ao ponto, citando numeros especificos); depois uma linha em branco; depois o cabecalho 'ACOES RECOMENDADAS:' seguido de 2 a 3 itens numerados (1., 2., 3.), cada um especifico e ligado a um numero ou prazo quando possivel. Se um gasto alto for pontual ou parcela que ja tem fim previsto, diga isso claramente como motivo para NAO agir naquele ponto, em vez de sugerir corte generico. Nao invente dados que nao foram informados abaixo.";
+const _NOTA_INV="IMPORTANTE: a categoria Investimentos e dinheiro GUARDADO (aporte em investimentos), nao consumo. Ela ja vem separada dos gastos abaixo. Nunca chame aporte de gasto, excesso ou estouro, e nao diga que a familia gastou demais por ter investido; investir acima da meta e positivo.\n";
 function buildResumoMensalPrompt(){
   const lm=lancDoMes();
-  const desp=lm.filter(l=>l.tipo==="despesa");
+  const desp=lm.filter(_consumo);
+  const investido=_soma(lm,_ehInv),metaInv=Number(orcamentos[CAT_INV])||0;
   const rec=lm.filter(l=>l.tipo==="receita");
   const totalDesp=desp.reduce((a,b)=>a+b.valor,0);
   const totalRec=rec.reduce((a,b)=>a+b.valor,0);
   const saldo=totalRec-totalDesp;
   const porCat={};
   desp.forEach(l=>{porCat[l.cat]=(porCat[l.cat]||0)+l.valor;});
-  const catLines=CATS.map(c=>{
+  const catLines=CATS.filter(c=>c.label!==CAT_INV).map(c=>{
     const g=porCat[c.label]||0,o=orcamentos[c.label]||0;
     if(!g&&!o)return null;
     return "- "+c.label+": gasto R$"+g.toFixed(2)+(o?" / orcado R$"+o.toFixed(2):" (sem orcamento definido)");
@@ -1948,7 +1966,7 @@ function buildResumoMensalPrompt(){
   const statusMes=mesEhAtual?"Este mes AINDA NAO FECHOU — faltam "+diasRestantes+" dias corridos. Use linguagem como 'ate agora' em vez de 'o mes fechou'.":"Este mes ja fechou completamente.";
   const tendencia=[2,1,0].map(i=>{
     let m=mesAtual-i,a=anoAtual;while(m<0){m+=12;a--;}
-    const d=_lancDoMesEspecifico(m,a).filter(l=>l.tipo==="despesa").reduce((s,l)=>s+l.valor,0);
+    const d=_soma(_lancDoMesEspecifico(m,a),_consumo);
     const nome=new Date(a,m,1).toLocaleDateString("pt-BR",{month:"short",year:"numeric"});
     return nome+": R$"+d.toFixed(2);
   }).join(" | ");
@@ -1957,9 +1975,11 @@ function buildResumoMensalPrompt(){
     +"Analise o mes de "+mesNome+" desta familia: como foi o saldo, quais categorias mais pesaram, se alguma estourou o orcamento e por que (cite os maiores lancamentos quando fizer sentido, diferenciando gasto pontual/parcela de gasto recorrente), a tendencia dos ultimos 3 meses, e o impacto na reserva se houver deficit. "+_INSTRUCAO_ACAO+"\n\n"
     +statusMes+"\n\n"
     +"Receitas ate agora: R$"+totalRec.toFixed(2)+"\n"
-    +"Despesas ate agora: R$"+totalDesp.toFixed(2)+"\n"
-    +"Saldo: R$"+saldo.toFixed(2)+"\n"
-    +"Tendencia de despesas nos ultimos 3 meses: "+tendencia+"\n"
+    +"Gastos (consumo, sem investimentos) ate agora: R$"+totalDesp.toFixed(2)+"\n"
+    +"Sobra antes de investir: R$"+saldo.toFixed(2)+"\n"
+    +"Investido no mes: R$"+investido.toFixed(2)+(metaInv?" (meta de investimento: R$"+metaInv.toFixed(2)+")":"")+" — saldo final depois de investir: R$"+(saldo-investido).toFixed(2)+"\n"
+    +_NOTA_INV
+    +"Tendencia de gastos (consumo) nos ultimos 3 meses: "+tendencia+"\n"
     +_reservaContexto(saldo)+"\n"
     +"Gasto por categoria (gasto vs orcado):\n"+(catLines||"(nenhum gasto categorizado)")+"\n\n"
     +"Maiores lancamentos do mes:\n"+(top5||"(nenhum lancamento)");
@@ -1987,9 +2007,11 @@ function iaAskInsightsOrc(){openIAAsk();document.getElementById("ia-ask-input").
 // RENDER HOME
 function renderHome(){
   const lm=getLancPeriodo();
-  const rec=lm.filter(l=>l.tipo==="receita").reduce((a,b)=>a+b.valor,0);
-  const desp=lm.filter(l=>l.tipo==="despesa").reduce((a,b)=>a+b.valor,0);
+  const rec=_soma(lm,l=>l.tipo==="receita");
+  const desp=_soma(lm,_consumo),inv=_soma(lm,_ehInv);
   const s=rec-desp;
+  const lblSaldo=inv?"Sobra antes de investir":"Saldo do periodo";
+  const subSaldo=inv?"Depois de investir "+fmtH(inv)+": "+fmtH(s-inv):"";
   const gd=computeGastoDia();
   const lbl=getPeriodoLabel(),sub=getPeriodoSub();
   document.getElementById("per-home-lbl").innerHTML=lbl+(sub?`<span class="per-sub">${sub}</span>`:"");
@@ -2000,13 +2022,15 @@ function renderHome(){
     const ccBalEl=document.getElementById("home-cc-balance");
     if(ccBalEl){
       ccBalEl.style.display="block";
-      ccBalEl.innerHTML=`<div class="bal-card"><div class="bal-lbl">Receitas vs Despesas do ciclo</div><div class="bal-val${s<0?" neg":""}" style="margin:6px 0">${fmtH(s)}</div><div class="bal-row">${_balRowHTML(rec,desp,gd)}</div><div class="bal-tip"></div></div>`;
+      ccBalEl.innerHTML=`<div class="bal-card"><div class="bal-lbl">${inv?lblSaldo+" (ciclo)":"Receitas vs Despesas do ciclo"}</div><div class="bal-val${s<0?" neg":""}" style="margin:6px 0">${fmtH(s)}</div>${subSaldo?`<div style="font-size:11px;color:#a5b4fc">${subSaldo}</div>`:""}<div class="bal-row">${_balRowHTML(rec,desp,gd,inv)}</div><div class="bal-tip"></div></div>`;
     }
   }else{
     const ccBalEl=document.getElementById("home-cc-balance");
     if(ccBalEl)ccBalEl.style.display="none";
     const sv=document.getElementById("h-saldo");sv.textContent=fmtH(s);sv.className="bal-val"+(s<0?" neg":"");
-    document.getElementById("home-bal-row").innerHTML=_balRowHTML(rec,desp,gd);
+    document.getElementById("h-saldo-lbl").textContent=lblSaldo;
+    document.getElementById("h-saldo-sub").textContent=subSaldo;
+    document.getElementById("home-bal-row").innerHTML=_balRowHTML(rec,desp,gd,inv);
   }
   const ul=lm.slice(0,5);
   document.getElementById("h-recentes").innerHTML=ul.length===0?'<div class="empty"><div class="ei">📋</div><div class="et">Nenhum lancamento neste periodo</div></div>':ul.map(l=>txHTML(l,true)).join("");
@@ -2123,8 +2147,8 @@ function renderOrc(){
   document.getElementById("mes-orc-sub").textContent=getPeriodoLabel()+(getPeriodoSub()?" · "+getPeriodoSub():"");
   const _olbl=document.getElementById("per-orc-lbl");if(_olbl){const _os=getPeriodoSub();_olbl.innerHTML=getPeriodoLabel()+(_os?`<span class="per-sub">${_os}</span>`:"")}
   const gastos={};lm.filter(l=>l.tipo==="despesa").forEach(l=>{gastos[l.cat]=(gastos[l.cat]||0)+l.valor;});
-  const totalOrc=Object.values(orcamentos).reduce((a,b)=>a+b,0);
-  const totalGasto=Object.values(gastos).reduce((a,b)=>a+b,0);
+  const totalOrc=_orcConsumo();
+  const totalGasto=_soma(lm,_consumo);
   const summEl=document.getElementById("orc-total-summary");
   if(summEl){
     if(totalOrc>0){
@@ -2136,7 +2160,7 @@ function renderOrc(){
     }
   }
   renderAlerts(lm,"orc-alerts");
-  const catsOrc=CATS.filter(c=>orcamentos[c.label]);
+  const catsOrc=CATS.filter(c=>orcamentos[c.label]&&c.label!==CAT_INV);
   const chartEl=document.getElementById("chart-area");
   if(catsOrc.length===0){chartEl.innerHTML='<div class="empty"><div class="ei">📊</div><div class="et">Defina orcamentos tocando em Editar.</div></div>';}
   else{
@@ -2148,9 +2172,10 @@ function renderOrc(){
     if(!orc&&gasto===0)return"";
     const _catEsc=c.label.replace(/'/g,"\\'");
     if(!orc)return`<div class="orc-card" onclick="goToLancCat('${_catEsc}')" style="cursor:pointer"><div class="orc-hdr"><span class="orc-emoji">${c.emoji}</span><div class="orc-info"><div class="orc-name">${c.label}</div><div class="orc-sub">Sem orcamento</div></div><div class="orc-right"><div class="orc-pct-val r">${fmtH(gasto)}</div></div></div></div>`;
-    const pct=Math.round(gasto/orc*100),over=gasto>orc,warn=pct>=80&&!over,color=over?"var(--red)":warn?"var(--yellow)":"var(--green)";
-    const badge=over?`<div class="alert-badge alert-over">🚨 Estourou ${fmtH(gasto-orc)}</div>`:warn?`<div class="alert-badge alert-warn">⚠️ ${pct}%</div>`:`<div class="alert-badge alert-ok">✅ ${pct}%</div>`;
-    return`<div class="orc-card" onclick="goToLancCat('${_catEsc}')" style="cursor:pointer"><div class="orc-hdr"><span class="orc-emoji">${c.emoji}</span><div class="orc-info"><div class="orc-name">${c.label}</div><div class="orc-sub">Orcamento: ${fmtH(orc)}</div></div><div class="orc-right"><div class="orc-pct-val" style="color:${color}">${pct}%</div></div></div><div class="prog-bg"><div class="prog-fill" style="width:${Math.min(pct,100)}%;background:${color}"></div></div><div class="orc-vals"><span style="color:var(--muted)">Gasto: ${fmtH(gasto)}</span><span>Restante: <span style="color:${over?"var(--red)":"var(--green)"}">${fmtH(orc-gasto)}</span></span></div>${badge}</div>`;
+    const ehInv=c.label===CAT_INV;
+    const pct=Math.round(gasto/orc*100),over=!ehInv&&gasto>orc,warn=!ehInv&&pct>=80&&!over,color=ehInv?(gasto>=orc?"var(--green)":"var(--blue)"):over?"var(--red)":warn?"var(--yellow)":"var(--green)";
+    const badge=ehInv?(gasto>=orc?`<div class="alert-badge alert-ok">🎉 Meta atingida</div>`:`<div class="alert-badge" style="background:#60a5fa18;color:var(--blue)">💡 Faltam ${fmtH(orc-gasto)}</div>`):over?`<div class="alert-badge alert-over">🚨 Estourou ${fmtH(gasto-orc)}</div>`:warn?`<div class="alert-badge alert-warn">⚠️ ${pct}%</div>`:`<div class="alert-badge alert-ok">✅ ${pct}%</div>`;
+    return`<div class="orc-card" onclick="goToLancCat('${_catEsc}')" style="cursor:pointer"><div class="orc-hdr"><span class="orc-emoji">${c.emoji}</span><div class="orc-info"><div class="orc-name">${c.label}</div><div class="orc-sub">Orcamento: ${fmtH(orc)}</div></div><div class="orc-right"><div class="orc-pct-val" style="color:${color}">${pct}%</div></div></div><div class="prog-bg"><div class="prog-fill" style="width:${Math.min(pct,100)}%;background:${color}"></div></div><div class="orc-vals"><span style="color:var(--muted)">${ehInv?"Investido":"Gasto"}: ${fmtH(gasto)}</span>${ehInv?`<span>${gasto>=orc?"Acima da meta: ":"Falta: "}<span style="color:${gasto>=orc?"var(--green)":"var(--blue)"}">${fmtH(Math.abs(orc-gasto))}</span></span>`:`<span>Restante: <span style="color:${over?"var(--red)":"var(--green)"}">${fmtH(orc-gasto)}</span></span>`}</div>${badge}</div>`;
   }).join("");
   renderOrcAnalise();
 }
@@ -2168,7 +2193,7 @@ function _analiseData(){
     if(!l.data)return;
     var p=String(l.data).split("-");var k=(+p[0])+"-"+((+p[1])-1);
     ativo[k]=1;
-    if(l.tipo!=="despesa")return;
+    if(!_consumo(l))return;
     (gm[k]=gm[k]||{})[l.cat]=(gm[k][l.cat]||0)+l.valor;
   });
   return{meses:win.filter(function(mo){return ativo[mo.k];}),gm:gm};
@@ -2190,6 +2215,7 @@ function renderOrcAnalise(){
   var estouros=[],folgas=[],novas=[];
   _orcSug={};
   CATS.forEach(function(c){
+    if(c.label===CAT_INV)return;
     var orc=orcamentos[c.label];
     var vals=meses.map(function(mo){return(gm[mo.k]&&gm[mo.k][c.label])||0;});
     var med=_mediana(vals);
@@ -2276,11 +2302,12 @@ function aplicarTodasSugestoes(){
 function buildInsightsOrcamentoPrompt(){
   const lm=getLancPeriodo();
   const gastos={};lm.filter(l=>l.tipo==="despesa").forEach(l=>{gastos[l.cat]=(gastos[l.cat]||0)+l.valor;});
-  const totalOrc=Object.values(orcamentos).reduce((a,b)=>a+b,0);
-  const totalGasto=Object.values(gastos).reduce((a,b)=>a+b,0);
+  const totalOrc=_orcConsumo();
+  const totalGasto=_soma(lm,_consumo);
+  const investido=_soma(lm,_ehInv),metaInv=Number(orcamentos[CAT_INV])||0;
   const gd=computeGastoDia();
   const d=_analiseData(),meses=d.meses,gm=d.gm,n=meses.length;
-  const catLines=CATS.filter(c=>orcamentos[c.label]).map(c=>{
+  const catLines=CATS.filter(c=>orcamentos[c.label]&&c.label!==CAT_INV).map(c=>{
     const orc=orcamentos[c.label],gasto=gastos[c.label]||0;
     const vals=n>=2?meses.map(mo=>(gm[mo.k]&&gm[mo.k][c.label])||0):[];
     const med=vals.length?_mediana(vals):null;
@@ -2318,6 +2345,7 @@ function buildInsightsOrcamentoPrompt(){
   prompt+="Total orcado: R$"+totalOrc.toFixed(2)+" · Total gasto "+(periodoEmAndamento?"ate agora":"no periodo")+": R$"+totalGasto.toFixed(2)+"\n"
     +projecaoLinha;
   if(gd)prompt+="Ritmo diario: mediana real R$"+gd.mediana.toFixed(2)+"/dia vs. equivalente orcado R$"+gd.media.toFixed(2)+"/dia ("+gd.pct+"% do ritmo ideal)\n";
+  prompt+="Investido no periodo (fora dos gastos acima): R$"+investido.toFixed(2)+(metaInv?" de uma meta de R$"+metaInv.toFixed(2):"")+"\n"+_NOTA_INV;
   prompt+=_reservaContexto(totalOrc-totalGasto);
   prompt+="\nPor categoria:\n"+(catLines||"(nenhum orcamento definido)");
   return prompt;
@@ -2391,10 +2419,10 @@ function _aggMensalTudo(){
   const uniq={};Object.keys(gm).forEach(k=>uniq[k]=1);Object.keys(totRec).forEach(k=>uniq[k]=1);
   const ks=Object.keys(uniq).map(k=>{const p=k.split("-");return{k,y:+p[0],m:+p[1]};}).sort((a,b)=>(a.y*12+a.m)-(b.y*12+b.m));
   return ks.map(o=>{
-    const cats=gm[o.k]||{};
+    const cats=Object.assign({},gm[o.k]||{}),inv=cats[CAT_INV]||0;delete cats[CAT_INV];
     const despTot=Object.values(cats).reduce((a,b)=>a+b,0);
     const catStr=Object.keys(cats).map(c=>c+" R$"+cats[c].toFixed(2)).join(", ");
-    return MESES[o.m]+"/"+o.y+" — receitas R$"+(totRec[o.k]||0).toFixed(2)+", despesas R$"+despTot.toFixed(2)+(catStr?" ("+catStr+")":"");
+    return MESES[o.m]+"/"+o.y+" — receitas R$"+(totRec[o.k]||0).toFixed(2)+", gastos R$"+despTot.toFixed(2)+(catStr?" ("+catStr+")":"")+(inv?", investido R$"+inv.toFixed(2):"");
   }).join("\n");
 }
 function _contextoOrcamento(){
@@ -2409,15 +2437,17 @@ function _contextoOrcamento(){
   const mediana=a=>{const s=[...a].sort((x,y)=>x-y),h=s.length>>1;return s.length%2?s[h]:(s[h-1]+s[h])/2;};
   const linhas=CATS.map(c=>{
     const g=gasto[c.label]||[0,0,0,0,0,0,0],ant=g.slice(1),orc=Number(orcamentos[c.label])||0;
+    if(c.label===CAT_INV)return "- Investimentos (dinheiro guardado, NAO e gasto): meta mensal R$"+(orc?orc.toFixed(2):" nao definida")+" | investido no mes atual R$"+g[0].toFixed(2)+" | media 6 meses anteriores R$"+(ant.reduce((a,b)=>a+b,0)/6).toFixed(2);
     const media=ant.reduce((a,b)=>a+b,0)/6;
     return "- "+c.label+": orcamento R$"+(orc?orc.toFixed(2):" nao definido")+" | gasto no mes atual R$"+g[0].toFixed(2)
       +" | media 6 meses anteriores R$"+media.toFixed(2)+" | mediana R$"+mediana(ant).toFixed(2)
       +(orc?" | meses acima do orcamento: "+ant.filter(v=>v>orc).length+" de 6":"");
   }).join("\n");
-  const totOrc=CATS.reduce((s,c)=>s+(Number(orcamentos[c.label])||0),0);
+  const totOrc=_orcConsumo();
   const mf=(metas||[]).map(m=>m.nome+" (guardado R$"+Number(m.atual).toFixed(2)+" de R$"+Number(m.alvo).toFixed(2)+")").join("; ");
   return "Hoje e "+agora.toLocaleDateString("pt-BR")+" (o mes atual ainda esta em andamento).\n"
-    +"Renda base mensal: "+(RENDA?"R$"+RENDA.toFixed(2):"nao definida")+". Orcamento mensal total: R$"+totOrc.toFixed(2)+".\n"
+    +"Renda base mensal: "+(RENDA?"R$"+RENDA.toFixed(2):"nao definida")+". Orcamento mensal de gastos (sem investimentos): R$"+totOrc.toFixed(2)+".\n"
+    +_NOTA_INV
     +"Orcamento e gasto por categoria (meses anteriores = os 6 meses completos antes do atual):\n"+linhas
     +(mf?"\nMetas financeiras: "+mf:"");
 }
@@ -2677,10 +2707,10 @@ function renderMetasFin(){
 function renderRel(){
   const lm=getLancPeriodo();
   document.getElementById("mes-rel-sub").textContent=getPeriodoLabel()+(getPeriodoSub()?" · "+getPeriodoSub():"");
-  const rec=lm.filter(l=>l.tipo==="receita").reduce((a,b)=>a+b.valor,0);
-  const desp=lm.filter(l=>l.tipo==="despesa").reduce((a,b)=>a+b.valor,0);
-  const s=rec-desp,fatCC=lm.filter(l=>l.tipo==="despesa"&&l.pgto==="Cartão").reduce((a,b)=>a+b.valor,0);
-  document.getElementById("rel-stats").innerHTML=`<div class="stat-c"><div class="stat-ico">💰</div><div class="stat-val g">${fmtSH(rec)}</div><div class="stat-lbl">Receitas</div></div><div class="stat-c"><div class="stat-ico">💸</div><div class="stat-val r">${fmtSH(desp)}</div><div class="stat-lbl">Despesas</div></div><div class="stat-c"><div class="stat-ico">${s>=0?"📈":"📉"}</div><div class="stat-val" style="color:${s>=0?"var(--green)":"var(--red)"}">${fmtSH(s)}</div><div class="stat-lbl">Saldo</div></div><div class="stat-c"><div class="stat-ico">💳</div><div class="stat-val b">${fmtSH(fatCC)}</div><div class="stat-lbl">No cartao</div></div>`;
+  const rec=_soma(lm,l=>l.tipo==="receita");
+  const desp=_soma(lm,_consumo),inv=_soma(lm,_ehInv);
+  const s=rec-desp-inv,fatCC=lm.filter(l=>l.tipo==="despesa"&&l.pgto==="Cartão").reduce((a,b)=>a+b.valor,0);
+  document.getElementById("rel-stats").innerHTML=`<div class="stat-c"><div class="stat-ico">💰</div><div class="stat-val g">${fmtSH(rec)}</div><div class="stat-lbl">Receitas</div></div><div class="stat-c"><div class="stat-ico">💸</div><div class="stat-val r">${fmtSH(desp)}</div><div class="stat-lbl">${inv?"Gastos":"Despesas"}</div></div>${inv?`<div class="stat-c"><div class="stat-ico">🟰</div><div class="stat-val" style="color:${rec-desp>=0?"var(--green)":"var(--red)"}">${fmtSH(rec-desp)}</div><div class="stat-lbl">Sobra antes de investir</div></div><div class="stat-c"><div class="stat-ico">📈</div><div class="stat-val" style="color:var(--blue)">${fmtSH(inv)}</div><div class="stat-lbl">Investido</div></div>`:""}<div class="stat-c"><div class="stat-ico">${s>=0?"📈":"📉"}</div><div class="stat-val" style="color:${s>=0?"var(--green)":"var(--red)"}">${fmtSH(s)}</div><div class="stat-lbl">${inv?"Saldo final":"Saldo"}</div></div><div class="stat-c"><div class="stat-ico">💳</div><div class="stat-val b">${fmtSH(fatCC)}</div><div class="stat-lbl">No cartao</div></div>`;
   const porCat={};lm.filter(l=>l.tipo==="despesa").forEach(l=>{porCat[l.cat]=(porCat[l.cat]||0)+l.valor;});
   const entries=Object.entries(porCat).sort((a,b)=>b[1]-a[1]),max=entries[0]?.[1]||1;
   document.getElementById("rel-cats").innerHTML=entries.length===0?'<div class="empty"><div class="ei">📊</div><div class="et">Sem despesas neste periodo</div></div>':entries.map(([cat,val])=>{const c=ci(cat),orc=orcamentos[cat],pct=orc?Math.round(val/orc*100):null;return`<div class="tx"><div class="tx-ico" style="background:#7c6af718">${c.emoji}</div><div class="tx-info"><div class="tx-name">${cat}</div><div style="height:5px;background:var(--border);border-radius:99px;overflow:hidden;margin-top:5px"><div style="height:100%;width:${Math.round(val/max*100)}%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:99px"></div></div></div><div class="tx-right" style="flex-direction:column;align-items:flex-end;gap:2px"><div class="tx-val r">${fmtH(val)}</div>${pct!==null?`<div style="font-size:10px;color:${pct>=100?"var(--red)":pct>=80?"var(--yellow)":"var(--muted)"}">${pct}% orc.</div>`:""}</div></div>`;}).join("");
@@ -2692,9 +2722,9 @@ function renderRel(){
 function renderAcumulados(){
   var el=document.getElementById("rel-acumulados");if(!el)return;
   var ytd=getLancYTD(),mat=getLancMAT();
-  function resumo(lm){var rec=lm.filter(function(l){return l.tipo==="receita";}).reduce(function(a,b){return a+b.valor;},0);var desp=lm.filter(function(l){return l.tipo==="despesa";}).reduce(function(a,b){return a+b.valor;},0);return{rec:rec,desp:desp,saldo:rec-desp};}
+  function resumo(lm){var rec=lm.filter(function(l){return l.tipo==="receita";}).reduce(function(a,b){return a+b.valor;},0);var desp=_soma(lm,_consumo),inv=_soma(lm,_ehInv);return{rec:rec,desp:desp,inv:inv,saldo:rec-desp-inv};}
   var ry=resumo(ytd),rm=resumo(mat);
-  function card(t,r){return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px"><div style="font-size:10px;color:var(--muted);font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:10px">'+t+'</div><div style="font-size:10px;color:var(--muted);margin-bottom:2px">Receitas</div><div style="font-size:15px;font-weight:800;color:var(--green);margin-bottom:8px">'+fmtSH(r.rec)+'</div><div style="font-size:10px;color:var(--muted);margin-bottom:2px">Despesas</div><div style="font-size:15px;font-weight:800;color:var(--red);margin-bottom:8px">'+fmtSH(r.desp)+'</div><div style="font-size:10px;color:var(--muted);margin-bottom:2px">Saldo</div><div style="font-size:15px;font-weight:800;color:'+(r.saldo>=0?"var(--green)":"var(--red)")+'">'+fmtSH(r.saldo)+'</div></div>';}
+  function card(t,r){return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px"><div style="font-size:10px;color:var(--muted);font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:10px">'+t+'</div><div style="font-size:10px;color:var(--muted);margin-bottom:2px">Receitas</div><div style="font-size:15px;font-weight:800;color:var(--green);margin-bottom:8px">'+fmtSH(r.rec)+'</div><div style="font-size:10px;color:var(--muted);margin-bottom:2px">'+(r.inv?"Gastos":"Despesas")+'</div><div style="font-size:15px;font-weight:800;color:var(--red);margin-bottom:8px">'+fmtSH(r.desp)+'</div>'+(r.inv?'<div style="font-size:10px;color:var(--muted);margin-bottom:2px">Investido</div><div style="font-size:15px;font-weight:800;color:var(--blue);margin-bottom:8px">'+fmtSH(r.inv)+'</div>':'')+'<div style="font-size:10px;color:var(--muted);margin-bottom:2px">Saldo</div><div style="font-size:15px;font-weight:800;color:'+(r.saldo>=0?"var(--green)":"var(--red)")+'">'+fmtSH(r.saldo)+'</div></div>';}
   el.innerHTML='<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:4px">'+card("YTD "+hoje.getFullYear(),ry)+card("MAT 12m",rm)+'</div>';
 }
 function editarRenda(){
@@ -2769,8 +2799,8 @@ function buildGData(){
   lancamentos.forEach(function(l){
     var d=new Date(l.data+'T00:00:00');
     if(d.getFullYear()===ano){
-      if(l.tipo==='despesa') mDesp[d.getMonth()]+=l.valor;
-      else mRec[d.getMonth()]+=l.valor;
+      if(_consumo(l)) mDesp[d.getMonth()]+=l.valor;
+      else if(l.tipo==='receita') mRec[d.getMonth()]+=l.valor;
     }
   });
   var MLAB=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
@@ -2790,7 +2820,7 @@ function buildGData(){
     lancamentos.forEach(function(l){
       var ld=new Date(l.data+'T00:00:00');
       if(ld.getFullYear()===d2.getFullYear()&&ld.getMonth()===d2.getMonth()){
-        if(l.tipo==='despesa') dd+=l.valor; else dr+=l.valor;
+        if(_consumo(l)) dd+=l.valor; else if(l.tipo==='receita') dr+=l.valor;
       }
     });
     matLab.push(lbl);matDesp.push(dd);matRec.push(dr);
@@ -3659,7 +3689,7 @@ function patrPassivoTotal(){return patrTotalGrupo("passivos","circulante")+patrT
 function patrLiquido(){return patrAtivoTotal()-patrPassivoTotal();}
 // Gastos mensais medios: reaproveita os lancamentos reais dos ultimos 12 meses
 // (mesma janela MAT ja usada no Relatorio) em vez de um campo separado.
-function patrGastosMensais(){const desp=getLancMAT().filter(l=>l.tipo==="despesa").reduce((a,b)=>a+b.valor,0);return desp/12;}
+function patrGastosMensais(){return _soma(getLancMAT(),_consumo)/12;}
 // Prefere a flag explicita financiamentoImobiliario (marcada no formulario do
 // passivo); so cai para o casamento por nome se nenhum item estiver marcado,
 // como compatibilidade com itens salvos antes dessa flag existir.
