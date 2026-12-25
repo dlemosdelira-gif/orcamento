@@ -50,6 +50,22 @@ body{font-family:'Calibri','Trebuchet MS','Gill Sans',sans-serif;background:var(
 .bal-mini{flex:1;min-width:0;background:#ffffff0d;border-radius:12px;padding:9px 10px}
 .bal-mini-lbl{font-size:10px;color:#a5b4fc;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bal-mini-val{font-family:'Calibri','Trebuchet MS',sans-serif;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-bar{height:10px;border-radius:99px;background:#ffffff14;display:flex;overflow:hidden;margin-top:4px}
+.sc-bar>i{height:100%;display:block}
+.sc-leg{display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:#c7d2fe;margin:7px 0 10px}
+.sc-leg b{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
+.sc-row{display:flex;justify-content:space-between;align-items:baseline;padding:4px 0;font-size:14px;color:#c7d2fe}
+.sc-row span:last-child{font-weight:700;font-family:'Calibri','Trebuchet MS',sans-serif}
+.sc-row.tot{color:#fff;font-weight:700}
+.sc-op{display:inline-block;width:14px;color:#a5b4fc;font-weight:800}
+.sc-sep{border-top:1px solid #ffffff22;margin:3px 0}
+.sc-final{display:flex;justify-content:space-between;align-items:baseline;margin-top:4px}
+.sc-final>span:first-child{font-size:10px;color:#a5b4fc;letter-spacing:1.2px;text-transform:uppercase}
+.sc-final .bal-val{font-size:30px}
+.sc-final .bal-val.sc-g{color:var(--green)!important;-webkit-text-fill-color:var(--green)!important}
+.bal-mini-val.w{color:#fff!important}
+.sc-note{margin-top:10px;font-size:11.5px;line-height:1.4;background:#ffffff10;border:1px solid #ffffff22;border-radius:10px;padding:8px 10px;color:#e0e7ff}
+.sc-g{color:var(--green)!important}.sc-r{color:var(--red)!important}
 .bal-tip{display:none;background:#1a1a1a;color:#fff;border-radius:10px;padding:10px 14px;font-size:11px;margin-top:8px;line-height:1.8}
 .g{color:var(--green)!important;-webkit-text-fill-color:var(--green)!important}
 .r{color:var(--red)!important;-webkit-text-fill-color:var(--red)!important}
@@ -425,13 +441,7 @@ select.lote-inp{-webkit-appearance:none;appearance:none}
     <div class="per-btn" onclick="perPrx()">&#8250;</div>
   </div>
   <div id="home-cal-area">
-    <div class="bal-card">
-      <div class="bal-lbl" id="h-saldo-lbl">Saldo do periodo</div>
-      <div class="bal-val" id="h-saldo">R$ 0,00</div>
-      <div id="h-saldo-sub" style="font-size:11px;color:#a5b4fc;margin-top:2px"></div>
-      <div class="bal-row" id="home-bal-row"></div>
-      <div class="bal-tip"></div>
-    </div>
+    <div class="bal-card" id="home-saldo-card"></div>
   </div>
   <div id="home-cc-area" style="display:none">
     <div id="home-cc-balance" style="display:none;margin-bottom:12px"></div>
@@ -628,7 +638,7 @@ select.lote-inp{-webkit-appearance:none;appearance:none}
     <div class="mode-btn"   onclick="setModoExt('ytd',this)">&#128197; YTD</div>
     <div class="mode-btn"   onclick="setModoExt('mat',this)">&#128467; MAT</div>
   </div>
-  <div class="stats-grid" id="rel-stats"></div>
+  <div class="bal-card" id="rel-stats"></div>
   <div class="slbl" style="margin-bottom:12px">Despesas por categoria</div>
   <div class="card" id="rel-cats"></div>
   <div class="divider"></div>
@@ -1829,13 +1839,40 @@ function computeGastoDia(){
   const cls=pct>=100?"r":pct>=80?"y":"g";
   return{mediana,media,dias,pct:Math.round(pct),cls};
 }
-function _balRowHTML(rec,desp,gd,inv){
-  let html='<div class="bal-mini"><div class="bal-mini-lbl">Receitas</div><div class="bal-mini-val g">'+fmtSH(rec)+'</div></div>'
-    +'<div class="bal-mini"><div class="bal-mini-lbl">'+(inv?"Gastos":"Despesas")+'</div><div class="bal-mini-val r">'+fmtSH(desp)+'</div></div>';
-  if(inv)html+='<div class="bal-mini"><div class="bal-mini-lbl">Investido</div><div class="bal-mini-val" style="color:#60a5fa">'+fmtSH(inv)+'</div></div>';
-  if(gd)html+='<div class="bal-mini" style="cursor:pointer" onclick="toggleGastoDiaTip(this,'+gd.mediana+','+gd.media+','+gd.dias+','+gd.pct+')"><div class="bal-mini-lbl">Gasto/dia &#9432;</div><div class="bal-mini-val '+gd.cls+'">'+fmtSH(gd.mediana)+'</div></div>';
-  return html;
+// Cartao de saldo: barra "para onde foi a renda" + conta passo a passo (entradas verdes, saidas vermelhas)
+function _saldoCardHTML(o){
+  const rec=o.rec||0,desp=o.desp||0,inv=o.inv||0,sobra=rec-desp,fin=sobra-inv;
+  const cor=v=>v<0?"sc-r":"sc-g";
+  // barra
+  const base=Math.max(rec,desp+inv);let bar="";
+  if(base>0){
+    const pct=v=>(v/base*100).toFixed(2)+"%";
+    const invRenda=Math.min(inv,Math.max(0,sobra)),invRes=inv-invRenda,sob=Math.max(0,fin);
+    const fitsRenda=rec>0&&desp+inv<=rec;
+    const p100=v=>fitsRenda&&!hideNums?" "+Math.round(v/rec*100)+"%":"";
+    const seg=[],leg=[];
+    if(desp>0){seg.push(`<i style="width:${pct(desp)};background:#f87171"></i>`);leg.push(`<span><b style="background:#f87171"></b>Gastos${p100(desp)}</span>`);}
+    if(invRenda>0){seg.push(`<i style="width:${pct(invRenda)};background:#fca5a5"></i>`);leg.push(`<span><b style="background:#fca5a5"></b>Investido${invRes>0?" da renda":p100(invRenda)}</span>`);}
+    if(invRes>0){const hz="repeating-linear-gradient(45deg,#fca5a5 0 4px,#fca5a544 4px 8px)";seg.push(`<i style="width:${pct(invRes)};background:${hz}"></i>`);leg.push(`<span><b style="background:${hz}"></b>Investido da reserva</span>`);}
+    if(sob>0){seg.push(`<i style="width:${pct(sob)};background:#34d399"></i>`);leg.push(`<span><b style="background:#34d399"></b>Sobrou${p100(sob)}</span>`);}
+    bar=`<div class="sc-bar">${seg.join("")}</div><div class="sc-leg">${leg.join("")}</div>`;
+  }
+  let conta=`<div class="sc-row"><span><span class="sc-op"></span>Receitas</span><span class="sc-g">${fmtSH(rec)}</span></div>`
+    +`<div class="sc-row"><span><span class="sc-op">−</span>Gastos</span><span class="sc-r">${fmtSH(desp)}</span></div><div class="sc-sep"></div>`;
+  if(inv)conta+=`<div class="sc-row tot"><span><span class="sc-op">=</span>Sobrou</span><span class="${cor(sobra)}">${fmtSH(sobra)}</span></div>`
+    +`<div class="sc-row"><span><span class="sc-op">−</span>Investido</span><span class="sc-r">${fmtSH(inv)}</span></div><div class="sc-sep"></div>`;
+  conta+=`<div class="sc-final"><span>= Saldo final</span><span class="bal-val ${fin<0?"neg":"sc-g"}">${fmtSH(fin)}</span></div>`;
+  let nota="";
+  if(fin<0&&!hideNums){
+    if(sobra>=0)nota=`💡 Os gastos couberam na renda. O saldo ficou negativo porque você investiu ${fmtSH(-fin)} a mais do que sobrou, usando dinheiro guardado.`;
+    else nota=`⚠️ Os gastos passaram a renda em ${fmtSH(-sobra)}`+(inv?` e ainda houve ${fmtSH(inv)} investidos.`:".");
+  }
+  const minis=(o.minis||[]).join("");
+  return `<div class="bal-lbl" style="display:flex;justify-content:space-between"><span>${o.titulo||"Para onde foi a renda"}</span><span>${o.periodo||""}</span></div>`
+    +bar+conta+(nota?`<div class="sc-note">${nota}</div>`:"")+(minis?`<div class="bal-row" style="margin-top:12px">${minis}</div>`:"")+`<div class="bal-tip"></div>`;
 }
+function _miniGastoDia(gd){return gd?'<div class="bal-mini" style="cursor:pointer" onclick="toggleGastoDiaTip(this,'+gd.mediana+','+gd.media+','+gd.dias+','+gd.pct+')"><div class="bal-mini-lbl">Gasto/dia &#9432;</div><div class="bal-mini-val '+gd.cls+'">'+fmtSH(gd.mediana)+'</div></div>':"";}
+function _miniMetaInv(inv){const m=Number(orcamentos[CAT_INV])||0;if(!m)return"";return '<div class="bal-mini"><div class="bal-mini-lbl">Meta de investimento</div><div class="bal-mini-val w">'+(inv>=m?"atingida ✓":"faltam "+fmtSH(m-inv))+'</div></div>';}
 function toggleGastoDiaTip(el,mediana,media,dias,pct){
   const tip=el.closest(".bal-card").querySelector(".bal-tip");
   if(!tip)return;
@@ -2010,8 +2047,7 @@ function renderHome(){
   const rec=_soma(lm,l=>l.tipo==="receita");
   const desp=_soma(lm,_consumo),inv=_soma(lm,_ehInv);
   const s=rec-desp;
-  const lblSaldo=inv?"Sobra antes de investir":"Saldo do periodo";
-  const subSaldo=inv?"Depois de investir "+fmtH(inv)+": "+fmtH(s-inv):"";
+  const _card=t=>_saldoCardHTML({rec,desp,inv,titulo:t,periodo:getPeriodoLabel(),minis:[_miniGastoDia(gd),_miniMetaInv(inv)]});
   const gd=computeGastoDia();
   const lbl=getPeriodoLabel(),sub=getPeriodoSub();
   document.getElementById("per-home-lbl").innerHTML=lbl+(sub?`<span class="per-sub">${sub}</span>`:"");
@@ -2022,15 +2058,12 @@ function renderHome(){
     const ccBalEl=document.getElementById("home-cc-balance");
     if(ccBalEl){
       ccBalEl.style.display="block";
-      ccBalEl.innerHTML=`<div class="bal-card"><div class="bal-lbl">${inv?lblSaldo+" (ciclo)":"Receitas vs Despesas do ciclo"}</div><div class="bal-val${s<0?" neg":""}" style="margin:6px 0">${fmtH(s)}</div>${subSaldo?`<div style="font-size:11px;color:#a5b4fc">${subSaldo}</div>`:""}<div class="bal-row">${_balRowHTML(rec,desp,gd,inv)}</div><div class="bal-tip"></div></div>`;
+      ccBalEl.innerHTML=`<div class="bal-card">${_card("Para onde foi a renda no ciclo")}</div>`;
     }
   }else{
     const ccBalEl=document.getElementById("home-cc-balance");
     if(ccBalEl)ccBalEl.style.display="none";
-    const sv=document.getElementById("h-saldo");sv.textContent=fmtH(s);sv.className="bal-val"+(s<0?" neg":"");
-    document.getElementById("h-saldo-lbl").textContent=lblSaldo;
-    document.getElementById("h-saldo-sub").textContent=subSaldo;
-    document.getElementById("home-bal-row").innerHTML=_balRowHTML(rec,desp,gd,inv);
+    document.getElementById("home-saldo-card").innerHTML=_card();
   }
   const ul=lm.slice(0,5);
   document.getElementById("h-recentes").innerHTML=ul.length===0?'<div class="empty"><div class="ei">📋</div><div class="et">Nenhum lancamento neste periodo</div></div>':ul.map(l=>txHTML(l,true)).join("");
@@ -2710,7 +2743,7 @@ function renderRel(){
   const rec=_soma(lm,l=>l.tipo==="receita");
   const desp=_soma(lm,_consumo),inv=_soma(lm,_ehInv);
   const s=rec-desp-inv,fatCC=lm.filter(l=>l.tipo==="despesa"&&l.pgto==="Cartão").reduce((a,b)=>a+b.valor,0);
-  document.getElementById("rel-stats").innerHTML=`<div class="stat-c"><div class="stat-ico">💰</div><div class="stat-val g">${fmtSH(rec)}</div><div class="stat-lbl">Receitas</div></div><div class="stat-c"><div class="stat-ico">💸</div><div class="stat-val r">${fmtSH(desp)}</div><div class="stat-lbl">${inv?"Gastos":"Despesas"}</div></div>${inv?`<div class="stat-c"><div class="stat-ico">🟰</div><div class="stat-val" style="color:${rec-desp>=0?"var(--green)":"var(--red)"}">${fmtSH(rec-desp)}</div><div class="stat-lbl">Sobra antes de investir</div></div><div class="stat-c"><div class="stat-ico">📈</div><div class="stat-val" style="color:var(--blue)">${fmtSH(inv)}</div><div class="stat-lbl">Investido</div></div>`:""}<div class="stat-c"><div class="stat-ico">${s>=0?"📈":"📉"}</div><div class="stat-val" style="color:${s>=0?"var(--green)":"var(--red)"}">${fmtSH(s)}</div><div class="stat-lbl">${inv?"Saldo final":"Saldo"}</div></div><div class="stat-c"><div class="stat-ico">💳</div><div class="stat-val b">${fmtSH(fatCC)}</div><div class="stat-lbl">No cartao</div></div>`;
+  document.getElementById("rel-stats").innerHTML=_saldoCardHTML({rec,desp,inv,periodo:getPeriodoLabel(),minis:['<div class="bal-mini"><div class="bal-mini-lbl">💳 No cartão</div><div class="bal-mini-val w">'+fmtSH(fatCC)+'</div></div>',_miniMetaInv(inv)]});
   const porCat={};lm.filter(l=>l.tipo==="despesa").forEach(l=>{porCat[l.cat]=(porCat[l.cat]||0)+l.valor;});
   const entries=Object.entries(porCat).sort((a,b)=>b[1]-a[1]),max=entries[0]?.[1]||1;
   document.getElementById("rel-cats").innerHTML=entries.length===0?'<div class="empty"><div class="ei">📊</div><div class="et">Sem despesas neste periodo</div></div>':entries.map(([cat,val])=>{const c=ci(cat),orc=orcamentos[cat],pct=orc?Math.round(val/orc*100):null;return`<div class="tx"><div class="tx-ico" style="background:#7c6af718">${c.emoji}</div><div class="tx-info"><div class="tx-name">${cat}</div><div style="height:5px;background:var(--border);border-radius:99px;overflow:hidden;margin-top:5px"><div style="height:100%;width:${Math.round(val/max*100)}%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:99px"></div></div></div><div class="tx-right" style="flex-direction:column;align-items:flex-end;gap:2px"><div class="tx-val r">${fmtH(val)}</div>${pct!==null?`<div style="font-size:10px;color:${pct>=100?"var(--red)":pct>=80?"var(--yellow)":"var(--muted)"}">${pct}% orc.</div>`:""}</div></div>`;}).join("");
